@@ -1,113 +1,367 @@
+/*
+  How pastelo's two pages are drawn, in three parts:
+    1. Foundations: the named values everything else is made of.
+    2. Elements: how the things HTML already has are drawn.
+    3. Patterns: the arrangements the pages are assembled from, ending with pastelo's own.
+*/
+
+/* ==========================================================================
+   1. Foundations
+   ========================================================================== */
+
 :root {
   color-scheme: light dark;
-  --background: #ffffff;
-  --text: #1c1c1e;
-  --muted: #6b6b70;
-  --border: #c8c8cc;
-  --field: #f6f6f7;
-  --button: #1f5fbf;
-  --button-text: #ffffff;
-  --error: #b3261e;
+
+  /* Type: one family, five sizes, two weights (400 and 700). */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --base-size: 100%;
+  --leading: 1.5;
+  --text-small: 0.875rem;
+  --text-body: 1rem;
+  --text-h3: 1.125rem;
+  --text-h2: 1.5rem;
+  --text-h1: 2rem;
+
+  /* Space: six steps, each a multiple of one unit. */
+  --unit: 0.25rem;
+  --space-1: var(--unit);
+  --space-2: calc(var(--unit) * 2);
+  --space-3: calc(var(--unit) * 4);
+  --space-4: calc(var(--unit) * 6);
+  --space-5: calc(var(--unit) * 8);
+  --space-6: calc(var(--unit) * 12);
+
+  /* Widths. */
+  --measure: 38rem;             /* the longest a line of running text gets */
+  --page-width: 60rem;          /* the widest the page gets */
+  --name-width: 12rem;          /* the first column of a row and of a named value */
+  --touch: max(2.75rem, 44px);  /* the smallest anything pressed with a finger gets */
+
+  /* Colour, named by what it is for. The first value is light, the second dark. */
+  --page: light-dark(#ffffff, #131516);     /* what everything sits on */
+  --text: light-dark(#0b0c0c, #eceeee);     /* words, and the lines that matter */
+  --muted: light-dark(#505a5f, #a7b0b5);    /* words that support other words */
+  --line: light-dark(#b1b4b6, #50575c);     /* lines that separate */
+  --surface: light-dark(#f3f2f1, #2a3034);  /* a pointer is over it, or it is switched off */
+  --link: light-dark(#1a5fb4, #8ab8f5);     /* it takes you somewhere */
+  --link-hover: light-dark(#0f3d78, #b9d5fb);
+  --problem: light-dark(#b3261e, #ff9a8f);  /* something is not working */
+  --added: light-dark(#1b6e37, #84d79b);    /* a value a patch would put in */
+  --mark: light-dark(#fff1a3, #4d3f00);     /* the words a search matched */
+
+  /* Lines. Corners are square and nothing casts a shadow. */
+  --rule: 1px solid var(--line);
+  --rule-strong: 2px solid var(--text);
 }
 
-@media (prefers-color-scheme: dark) {
+/* On a small screen the two largest sizes come down a step. */
+@media (max-width: 40rem) {
   :root {
-    --background: #141416;
-    --text: #e6e6e8;
-    --muted: #9a9aa0;
-    --border: #3a3a3e;
-    --field: #1e1e21;
-    --button: #4d8ae6;
-    --button-text: #0b0b0c;
-    --error: #f2948c;
+    --text-h2: 1.375rem;
+    --text-h1: 1.625rem;
   }
 }
 
-[hidden] {
-  display: none !important;
-}
+/* ==========================================================================
+   2. Elements
+   ========================================================================== */
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-  background: var(--background);
-  color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  line-height: 1.5;
+html {
+  font-size: var(--base-size);
+  /* Whatever takes the keyboard is brought clear of a heading that stays in sight. */
+  scroll-padding-top: calc(var(--touch) + var(--space-2));
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
-main {
-  max-width: 56rem;
+/* The page is one column, centred, read from top to bottom. */
+body {
+  max-width: var(--page-width);
   margin: 0 auto;
-  padding: 1rem;
+  padding: 0 var(--space-3);
+  font-family: var(--font);
+  font-size: var(--text-body);
+  line-height: var(--leading);
+  /* A word too long for its line, such as an address, breaks so the page never scrolls sideways. */
+  overflow-wrap: break-word;
+  color: var(--text);
+  background: var(--page);
+}
+
+/* ---------- Text ---------- */
+
+h1 {
+  margin: 0 0 var(--space-3);
+  font-weight: 700;
+  line-height: 1.2;
+  text-wrap: balance;
 }
 
 h1 {
-  margin: 0 0 0.75rem;
-  font-size: 1.25rem;
-  font-weight: 600;
+  font-size: var(--text-h1);
+}
+
+p,
+pre {
+  margin: 0 0 var(--space-3);
+}
+
+/* Running text stops at the measure, however wide the page is. */
+p,
+label {
+  max-width: var(--measure);
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+pre {
+  padding: var(--space-3);
+  overflow-x: auto;
+  background: var(--surface);
+}
+
+.note {
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
-textarea,
-input,
-pre {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  /* At least 16px, or phones zoom in when the field gets focus. */
-  font-size: 1rem;
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-textarea,
-input {
-  width: 100%;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 0.4rem;
-  background: var(--field);
+/* ---------- Links: for going somewhere ---------- */
+
+a {
+  color: var(--link);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.15em;
+}
+
+a:is(:hover, [data-show~="hover"]) {
+  color: var(--link-hover);
+  text-decoration-thickness: 3px;
+}
+
+/* Where the keyboard is. The same on everything that can be reached. */
+:is(a, button, input, textarea, select, summary):is(:focus-visible, [data-show~="focus"]) {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
+/* ---------- Buttons: for doing something ---------- */
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch);
+  padding: var(--space-1) var(--space-3);
+  border: var(--rule-strong);
+  border-radius: 0;
+  font: inherit;
   color: var(--text);
+  background: var(--page);
+  cursor: pointer;
+  appearance: none;
+  touch-action: manipulation;
+}
+
+button:is(:hover, [data-show~="hover"]) {
+  background: var(--surface);
+}
+
+button:is(:active, [data-show~="pressed"]) {
+  color: var(--page);
+  background: var(--text);
+}
+
+/* A filled button is an action that others see: it goes through a source. */
+button.outward {
+  color: var(--page);
+  background: var(--text);
+}
+
+button.outward:is(:hover, [data-show~="hover"]) {
+  background: color-mix(in srgb, var(--text) 75%, var(--page));
+}
+
+button.outward:is(:active, [data-show~="pressed"]) {
+  color: var(--text);
+  background: var(--page);
+}
+
+/* Switched off, and working, look the same. The words on the button say which. A working
+   button keeps the keyboard, so it is marked aria-disabled and is not switched off. */
+button:is(:disabled, [aria-disabled="true"]),
+button.outward:is(:disabled, [aria-disabled="true"]) {
+  border-color: var(--line);
+  color: var(--muted);
+  background: var(--surface);
+  cursor: not-allowed;
+}
+
+/* ---------- Forms ---------- */
+
+label,
+legend {
+  display: block;
+  margin-bottom: var(--space-1);
+  padding: 0;
+  font-weight: 700;
+}
+
+input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"]),
+textarea,
+select {
+  display: block;
+  width: 100%;
+  max-width: var(--measure);
+  min-height: var(--touch);
+  padding: var(--space-1) var(--space-2);
+  border: var(--rule-strong);
+  border-radius: 0;
+  font: inherit;
+  font-size: max(1rem, 16px); /* a phone zooms in on anything smaller */
+  color: var(--text);
+  background: var(--page);
+}
+
+input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"]),
+textarea {
+  appearance: none;
 }
 
 textarea {
-  display: block;
-  min-height: 55vh;
+  min-height: calc(var(--touch) * 3);
+  line-height: var(--leading);
   resize: vertical;
 }
 
-pre {
-  margin: 0;
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 0.4rem;
-  background: var(--field);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+:is(input, textarea, select):disabled {
+  border-color: var(--line);
+  color: var(--muted);
+  background: var(--surface);
+  cursor: not-allowed;
 }
+
+:is(input, textarea, select)[aria-invalid="true"] {
+  border-color: var(--problem);
+}
+
+/* One question on a form: its label, a hint, what is wrong with the answer, and the answer. */
+.question {
+  margin-bottom: var(--space-4);
+}
+
+.hint {
+  margin: 0 0 var(--space-1);
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   3. Patterns
+   ========================================================================== */
+
+/* ---------- The top of every page ---------- */
+
+/* The name of the site, with a heavy rule under it. */
+.site {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-5);
+  margin-bottom: var(--space-5);
+  padding: var(--space-2) 0;
+  border-bottom: 4px solid var(--text);
+}
+
+.site-name {
+  font-size: var(--text-h3);
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.site-name:hover {
+  color: var(--text);
+  text-decoration: underline 3px;
+}
+
+.site-foot {
+  margin-top: var(--space-6);
+  padding: var(--space-3) 0;
+  border-top: var(--rule);
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+
+/* ---------- Notices: something the page has to tell you ---------- */
+
+.notice {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  border-left: var(--space-2) solid var(--line);
+}
+
+.notice > :first-child {
+  margin-top: 0;
+}
+
+.notice > :last-child {
+  margin-bottom: 0;
+}
+
+/* Something is not working. */
+.notice.problem {
+  border-left-color: var(--problem);
+}
+
+/* ---------- Buttons side by side ---------- */
 
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.75rem 0;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
 }
 
-button {
-  padding: 0.55rem 1.1rem;
-  border: none;
-  border-radius: 0.4rem;
-  background: var(--button);
-  color: var(--button-text);
-  font: inherit;
-  cursor: pointer;
+/* ---------- pastelo's own ---------- */
+
+/* Something hidden stays hidden, even where a pattern such as .actions sets display. */
+[hidden] {
+  display: none !important;
 }
 
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
+/* The text of a paste, being written or being read: monospaced, and as wide as the page. */
+.paste {
+  font-family: var(--font-mono);
+  max-width: none;
 }
 
-.error {
-  color: var(--error);
+textarea.paste {
+  min-height: 50vh;
+  font-size: max(1rem, 16px);
+}
+
+pre.paste {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

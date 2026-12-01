@@ -2,21 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>pastelo</title>
   <link rel="stylesheet" href="/p/static/style.css">
   <script type="module" src="/p/static/view.js"></script>
 </head>
 <body>
+  <header class="site"><span class="site-name">pastelo</span></header>
   <main>
-    <h1>pastelo</h1>
-    <p id="message" role="status">Loading…</p>
+    <h1>Paste</h1>
+    <p id="status" class="note" role="status">Loading the paste…</p>
+    <div id="problem" class="notice problem" role="alert" hidden><p id="problem-text"></p></div>
     <div id="paste" hidden>
-      <div class="actions">
-        <button id="copy" type="button">Copy text</button>
-      </div>
-      <pre id="text"></pre>
+      <div class="actions"><button id="copy" type="button">Copy text</button></div>
+      <pre id="text" class="paste"></pre>
     </div>
   </main>
+  <footer class="site-foot"><p>The text was decrypted in your browser. The server never sees it or its key.</p></footer>
 </body>
 </html>

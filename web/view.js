@@ -1,11 +1,21 @@
 import { decrypt } from "./crypto.js";
 
-const message = document.getElementById("message");
+const statusLine = document.getElementById("status");
+const problem = document.getElementById("problem");
+const problemText = document.getElementById("problem-text");
 const paste = document.getElementById("paste");
 const textBlock = document.getElementById("text");
 const copyButton = document.getElementById("copy");
 
 const NOT_SECURE = "This page needs https or localhost: browsers allow its decryption only there.";
+
+let copiedTimer;
+
+function showProblem(message) {
+  statusLine.hidden = true;
+  problemText.textContent = message;
+  problem.hidden = false;
+}
 
 // Resolves to the paste's text; throws an Error whose message is for the reader.
 async function loadPaste(id, key) {
@@ -41,24 +51,26 @@ async function showPaste() {
 
   try {
     textBlock.textContent = await loadPaste(id, key);
-    message.hidden = true;
-    paste.hidden = false;
   } catch (error) {
-    message.textContent = error.message;
-    message.classList.add("error");
+    showProblem(error.message);
+    return;
   }
+  statusLine.hidden = true;
+  paste.hidden = false;
 }
 
 async function copyText() {
   try {
     await navigator.clipboard.writeText(textBlock.textContent);
-    copyButton.textContent = "Copied";
-    setTimeout(() => {
-      copyButton.textContent = "Copy text";
-    }, 2000);
   } catch {
     window.getSelection().selectAllChildren(textBlock);
+    return;
   }
+  copyButton.textContent = "Copied";
+  clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => {
+    copyButton.textContent = "Copy text";
+  }, 2000);
 }
 
 copyButton.addEventListener("click", copyText);
@@ -66,6 +78,5 @@ copyButton.addEventListener("click", copyText);
 if (window.isSecureContext) {
   showPaste();
 } else {
-  message.textContent = NOT_SECURE;
-  message.classList.add("error");
+  showProblem(NOT_SECURE);
 }

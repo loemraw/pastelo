@@ -2,26 +2,31 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>pastelo</title>
   <link rel="stylesheet" href="/p/static/style.css">
   <script type="module" src="/p/static/write.js"></script>
 </head>
 <body>
+  <header class="site"><a class="site-name" href="/">pastelo</a></header>
   <main>
-    <h1>pastelo</h1>
-    <textarea id="text" autofocus placeholder="Paste text here" spellcheck="false" aria-label="Text to share"></textarea>
-    <div class="actions">
-      <button id="create" type="button">Create link</button>
+    <h1>New paste</h1>
+    <div class="question">
+      <label for="text">Text</label>
+      <p class="hint" id="text-hint">Anyone with the link can read it.</p>
+      <textarea id="text" class="paste" aria-describedby="text-hint" autofocus spellcheck="false"></textarea>
     </div>
-    <p id="error" class="error" role="alert" hidden></p>
+    <div id="problem" class="notice problem" role="alert" hidden><p id="problem-text"></p></div>
+    <div class="actions"><button id="create" class="outward" type="button">Create link</button></div>
     <div id="result" hidden>
-      <input id="link" type="text" readonly aria-label="Link to the paste">
-      <div class="actions">
-        <button id="copy" type="button">Copy</button>
-        <button id="new" type="button">New paste</button>
+      <div class="question">
+        <label for="link">Link</label>
+        <p class="hint" id="link-hint">The key is the part after the #, so share the whole link.</p>
+        <input id="link" type="text" readonly aria-describedby="link-hint">
       </div>
+      <div class="actions"><button id="copy" type="button">Copy link</button> <button id="new" type="button">New paste</button></div>
     </div>
   </main>
+  <footer class="site-foot"><p>The text is encrypted in your browser. The server never sees it or its key.</p></footer>
 </body>
 </html>
