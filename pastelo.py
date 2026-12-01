@@ -154,7 +154,8 @@ class ShortLinks:
 
     def __init__(self, seconds):
         self.seconds = seconds
-        self.links = {}  # code -> (paste_id, key, expires_at on the monotonic clock)
+        # code -> (paste_id, key, deadline on the monotonic clock, deadline in Unix time)
+        self.links = {}
         self.lock = threading.Lock()
 
     def add(self, paste_id, key):
@@ -163,12 +164,13 @@ class ShortLinks:
             code = new_short_code()
             while code in self.links:
                 code = new_short_code()
-            self.links[code] = (paste_id, key, time.monotonic() + self.seconds)
+            expires = time.time() + self.seconds
+            self.links[code] = (paste_id, key, time.monotonic() + self.seconds, expires)
         # The key leaves memory when the code expires, whether or not anyone asks for it again.
         timer = threading.Timer(self.seconds, self.remove, args=[code])
         timer.daemon = True
         timer.start()
-        return code, time.time() + self.seconds
+        return code, expires
 
     def find(self, code):
         """Return the paste ID and key a live code stands for, or None."""
@@ -176,9 +178,10 @@ class ShortLinks:
             link = self.links.get(code)
         if link is None:
             return None
-        paste_id, key, expires_at = link
-        # Its timer may not have run yet.
-        if time.monotonic() >= expires_at:
+        paste_id, key, monotonic_deadline, wall_deadline = link
+        # Its timer may not have run yet. The monotonic clock can't be stepped back, but it
+        # stops while the machine sleeps; the wall clock counts sleep. Either one ends it.
+        if time.monotonic() >= monotonic_deadline or time.time() >= wall_deadline:
             return None
         return paste_id, key
 
@@ -203,10 +206,9 @@ class PasteloHandler(BaseHTTPRequestHandler):
     error_content_type = TEXT_TYPE
     error_message_format = "%(code)d %(message)s\n"
 
-    # The base class's log line, with short codes masked.
+    # The base class writes the line, escaping control characters, after the short codes are masked.
     def log_message(self, format, *args):
-        message = mask_short_codes(format % args)
-        sys.stderr.write(f"{self.address_string()} - - [{self.log_date_time_string()}] {message}\n")
+        super().log_message("%s", mask_short_codes(format % args))
     # Seconds a client may stall before its connection is dropped.
     timeout = 60
 

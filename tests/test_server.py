@@ -1,5 +1,7 @@
 import base64
+import contextlib
 import http.client
+import io
 import json
 import os
 import socket
@@ -380,6 +382,13 @@ class ServerTest(unittest.TestCase):
             time.sleep(0.3)
             self.assertIsNone(links.find(code))
 
+    def test_short_link_expiry_counts_time_the_machine_slept(self):
+        links = pastelo.ShortLinks(600)
+        code, _ = links.add("A" * 22, "B" * 43)
+        # The wall clock moved 11 minutes while the monotonic clock, stopped in sleep, didn't.
+        with mock.patch.object(pastelo.time, "time", return_value=time.time() + 660):
+            self.assertIsNone(links.find(code))
+
     def test_log_lines_mask_short_codes_and_keep_paste_ids(self):
         paste_id = "ISILR104RnLHhn_xeHfMeA"
         for line, expected in [
@@ -501,3 +510,27 @@ class ServerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LogTest(unittest.TestCase):
+    """The handler's own log line, which ServerTest keeps quiet."""
+
+    def log_line(self, request_line):
+        handler = pastelo.PasteloHandler.__new__(pastelo.PasteloHandler)
+        handler.client_address = ("127.0.0.1", 0)
+        captured = io.StringIO()
+        with contextlib.redirect_stderr(captured):
+            handler.log_message('"%s" %s %s', request_line, "302", "-")
+        return captured.getvalue()
+
+    def test_a_short_code_is_masked(self):
+        line = self.log_line("GET /p/ztxj6d HTTP/1.1")
+        self.assertIn('"GET /p/<short code> HTTP/1.1" 302 -', line)
+        self.assertNotIn("ztxj6d", line)
+
+    def test_control_characters_are_escaped(self):
+        line = self.log_line("GET /p/\x1b[2Jx\rGET /p/ztxj6d HTTP/1.1")
+        self.assertNotIn("\x1b", line)
+        self.assertNotIn("\r", line)
+        self.assertIn("\\x1b", line)
+        self.assertNotIn("ztxj6d", line)
