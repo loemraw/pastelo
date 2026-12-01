@@ -366,11 +366,6 @@ pre.paste {
   overflow-wrap: anywhere;
 }
 
-/* A short link is read off one screen and typed on another, so it is large. */
-.paste.short {
-  font-size: var(--text-h2);
-}
-
 /* The name of the site, with the icon beside it. */
 .site-name {
   display: inline-flex;
