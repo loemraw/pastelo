@@ -9,6 +9,7 @@ const texts = {
   "multi-line": "first line\nsecond line\r\n\tindented third line\n\n",
   "emoji and non-Latin": "🙂🦊 naïve café · 日本語 · العربية · Ελληνικά · 𝄞",
   "empty string": "",
+  "starting with U+FEFF": "\uFEFFtext after a byte order mark",
 };
 
 for (const [name, text] of Object.entries(texts)) {

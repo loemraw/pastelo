@@ -60,6 +60,8 @@ async function createLink() {
   working = true;
   createButton.textContent = "Creating link…";
   createButton.setAttribute("aria-disabled", "true");
+  // The link will hold the text as it is now.
+  textArea.readOnly = true;
   hideProblem();
 
   try {
@@ -68,12 +70,12 @@ async function createLink() {
     linkField.value = `${location.origin}/p/${id}#${key}`;
     createButton.textContent = "Link created";
     createButton.disabled = true;
-    textArea.readOnly = true;
     result.hidden = false;
     linkField.focus();
     linkField.select();
   } catch (error) {
     createButton.textContent = "Create link";
+    textArea.readOnly = false;
     showProblem(error.message);
   } finally {
     working = false;

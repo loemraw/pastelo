@@ -37,7 +37,8 @@ export async function decrypt(key, iv, ciphertext) {
     cryptoKey,
     fromBase64url(ciphertext),
   );
-  return new TextDecoder("utf-8", { fatal: true }).decode(plaintext);
+  // ignoreBOM keeps a leading U+FEFF that is part of the text.
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(plaintext);
 }
 
 export function toBase64url(bytes) {

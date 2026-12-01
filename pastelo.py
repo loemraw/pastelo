@@ -15,6 +15,7 @@ import argparse
 import base64
 import binascii
 import json
+import math
 import os
 import re
 import secrets
@@ -58,6 +59,10 @@ PASTE_ID = r"[A-Za-z0-9_-]{22}"
 BASE64URL = r"[A-Za-z0-9_-]*"
 IV_BYTES = 12
 TAG_BYTES = 16
+
+# A body over the limit but no larger than this is read and thrown away before the 413.
+DRAIN_LIMIT = 16 * 1024 * 1024
+DRAIN_CHUNK = 64 * 1024
 
 
 def load_web_files():
@@ -109,6 +114,8 @@ def store_paste(data_dir, iv, ciphertext):
     try:
         with os.fdopen(fd, "w") as file:
             json.dump(record, file)
+            file.flush()
+            os.fsync(file.fileno())
         os.replace(temp_path, data_dir / f"{paste_id}.json")
     except BaseException:
         os.unlink(temp_path)
@@ -123,6 +130,8 @@ class PasteloHandler(BaseHTTPRequestHandler):
     # For the errors the base class sends itself, such as a malformed request.
     error_content_type = TEXT_TYPE
     error_message_format = "%(code)d %(message)s\n"
+    # Seconds a client may stall before its connection is dropped.
+    timeout = 60
 
     def route(self):
         path = self.path.partition("?")[0]
@@ -169,12 +178,17 @@ class PasteloHandler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[0-9]+", length):
             self.send_json(400, {"error": "Content-Length must be a whole number."})
             return
-        if int(length) > self.server.max_bytes:
+        # int() refuses more than 4300 digits, and more than 15 is over any limit anyway.
+        size = int(length) if len(length) <= 15 else math.inf
+        if size > self.server.max_bytes:
+            # Closing with the body unread resets the connection before the client reads the 413.
+            if size <= DRAIN_LIMIT:
+                self.discard_body(size)
             limit = self.server.max_bytes
             self.send_json(413, {"error": f"The paste is larger than the limit of {limit} bytes."})
             return
 
-        body = self.rfile.read(int(length))
+        body = self.rfile.read(size)
 
         if self.headers.get_content_type() != JSON_TYPE:
             self.send_json(415, {"error": f"Content-Type must be {JSON_TYPE}."})
@@ -195,15 +209,26 @@ class PasteloHandler(BaseHTTPRequestHandler):
         paste_id = store_paste(self.server.data_dir, paste["iv"], paste["ciphertext"])
         self.send_json(201, {"id": paste_id})
 
+    def discard_body(self, length):
+        while length > 0:
+            chunk = self.rfile.read(min(length, DRAIN_CHUNK))
+            if not chunk:
+                break
+            length -= len(chunk)
+
     def send_paste(self, paste_id):
         path = self.server.data_dir / f"{paste_id}.json"
         try:
             record = json.loads(path.read_bytes())
+            paste = {"iv": record["iv"], "ciphertext": record["ciphertext"]}
         except FileNotFoundError:
             self.send_json(404, {"error": "not found"})
             return
+        except (ValueError, KeyError, TypeError):
+            self.send_json(500, {"error": "The paste's file is damaged."})
+            return
 
-        self.send_json(200, {"iv": record["iv"], "ciphertext": record["ciphertext"]})
+        self.send_json(200, paste)
 
     def send_web_file(self, name):
         content_type, body = self.server.web_files[name]

@@ -23,16 +23,16 @@ HEAD.
 
 ## Routes
 
-| Method    | Path                               | Who                | Answer                                                                    |
-| --------- | ---------------------------------- | ------------------ | ------------------------------------------------------------------------- |
-| GET, HEAD | `/`                                | writers            | the write page                                                            |
-| POST      | `/api/pastes`                      | writers            | stores a paste, `201 {"id": "<id>"}`                                      |
-| GET, HEAD | `/p/<id>`                          | public             | the view page, whether or not the paste exists                            |
-| GET, HEAD | `/p/<id>/data`                     | public             | `{"iv": …, "ciphertext": …}`, or `404 {"error": "not found"}`             |
-| GET, HEAD | `/p/static/<name>.js`, `.css`      | public             | the page scripts and stylesheet                                           |
+| Method    | Path                          | Who     | Answer                                                                                 |
+| --------- | ----------------------------- | ------- | -------------------------------------------------------------------------------------- |
+| GET, HEAD | `/`                           | writers | the write page                                                                         |
+| POST      | `/api/pastes`                 | writers | stores a paste, `201 {"id": "<id>"}`                                                   |
+| GET, HEAD | `/p/<id>`                     | public  | the view page, whether or not the paste exists                                         |
+| GET, HEAD | `/p/<id>/data`                | public  | `{"iv": …, "ciphertext": …}`; `404 {"error": "not found"}`; 500 if the file is damaged |
+| GET, HEAD | `/p/static/<name>.js`, `.css` | public  | the page scripts and stylesheet                                                        |
 
 Put `/` and `/api/pastes` behind your sign-in. Let everything under `/p/` through without
-it; pastelo refuses any other method there.
+it; pastelo refuses any other method there (405, or 501 for a method it doesn't know).
 
 `POST /api/pastes` takes `Content-Type: application/json` and a body of exactly
 `{"iv": …, "ciphertext": …}`, both base64url without padding: the IV is 12 bytes and the
@@ -77,8 +77,8 @@ Each paste is one file, `<data>/<id>.json`:
 ```
 
 `created` is Unix seconds. IDs are 22 characters of base64url (128 random bits). Files are
-written to a temporary file in the same directory and renamed into place, so a reader never
-sees half a paste. Back up or prune the directory with ordinary file tools.
+written to a temporary file in the same directory, synced to disk, and renamed into place,
+so a reader never sees half a paste. Back up or prune the directory with ordinary file tools.
 
 ## Tests
 

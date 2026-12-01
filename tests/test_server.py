@@ -70,6 +70,15 @@ class ServerTest(unittest.TestCase):
         finally:
             connection.close()
 
+    def raw_exchange(self, data):
+        """Send these bytes as they are and return everything the server answers."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall(data)
+            received = b""
+            while chunk := sock.recv(4096):
+                received += chunk
+        return received
+
     def post(self, body, content_type="application/json"):
         if not isinstance(body, bytes):
             body = json.dumps(body).encode()
@@ -116,6 +125,19 @@ class ServerTest(unittest.TestCase):
         response, body = self.request("GET", f"/p/{UNKNOWN_ID}/data")
         self.assertEqual(response.status, 404)
         self.assertEqual(json.loads(body), {"error": "not found"})
+
+    def test_data_from_a_damaged_file_is_500(self):
+        damaged = {
+            "D" * 22: "",
+            "E" * 22: json.dumps({"iv": b64url(os.urandom(12)), "created": 1}),
+            "F" * 22: json.dumps(["not", "an", "object"]),
+        }
+        for paste_id, content in damaged.items():
+            (self.data_dir / f"{paste_id}.json").write_text(content)
+            with self.subTest(content=content):
+                response, body = self.request("GET", f"/p/{paste_id}/data")
+                self.assertEqual(response.status, 500)
+                self.assertEqual(json.loads(body), {"error": "The paste's file is damaged."})
 
     # Pages and assets
 
@@ -178,11 +200,7 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(head_headers, get_headers)
 
                 # http.client never reads a body after HEAD, so check the bytes on the wire.
-                with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
-                    sock.sendall(f"HEAD {path} HTTP/1.0\r\n\r\n".encode())
-                    received = b""
-                    while chunk := sock.recv(4096):
-                        received += chunk
+                received = self.raw_exchange(f"HEAD {path} HTTP/1.0\r\n\r\n".encode())
                 self.assertTrue(received.endswith(b"\r\n\r\n"), received)
 
     # Methods
@@ -190,11 +208,19 @@ class ServerTest(unittest.TestCase):
     def test_writing_methods_under_p_are_405(self):
         paste_id, _ = self.create_paste()
         for path in [f"/p/{paste_id}", f"/p/{paste_id}/data", "/p/static/crypto.js"]:
-            for method in ["POST", "PUT", "DELETE"]:
+            for method in ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]:
                 with self.subTest(method=method, path=path):
                     response, _ = self.request(method, path, b"{}", {"Content-Type": "application/json"})
                     self.assertEqual(response.status, 405)
                     self.assertEqual(response.getheader("Allow"), "GET, HEAD")
+        self.assertTrue((self.data_dir / f"{paste_id}.json").exists())
+
+    def test_methods_the_server_does_not_know_are_501_under_p(self):
+        paste_id, _ = self.create_paste()
+        for path in [f"/p/{paste_id}", f"/p/{paste_id}/data"]:
+            with self.subTest(path=path):
+                response, _ = self.request("PROPFIND", path)
+                self.assertEqual(response.status, 501)
         self.assertTrue((self.data_dir / f"{paste_id}.json").exists())
 
     def test_other_methods_on_root_are_405(self):
@@ -252,14 +278,28 @@ class ServerTest(unittest.TestCase):
         )
         self.assert_json_error(response, body, 400)
 
-    def test_content_length_over_the_limit_is_413(self):
+    def test_content_length_over_the_drain_limit_is_413_without_reading_the_body(self):
         response, body = self.request_with_raw_headers(
             "POST",
             "/api/pastes",
-            {"Content-Type": "application/json", "Content-Length": str(MAX_BYTES + 1)},
+            {"Content-Type": "application/json", "Content-Length": str(pastelo.DRAIN_LIMIT + 1)},
         )
         self.assert_json_error(response, body, 413)
         self.assertIn(f"{MAX_BYTES} bytes", json.loads(body)["error"])
+
+    def test_a_body_well_over_the_limit_gets_a_readable_413(self):
+        # Large enough that, left unread, it would reset the connection before the answer.
+        response, body = self.post(b"x" * (1024 * 1024))
+        self.assert_json_error(response, body, 413)
+        self.assertIn(f"{MAX_BYTES} bytes", json.loads(body)["error"])
+
+    def test_a_content_length_of_5000_digits_is_413(self):
+        response, body = self.request_with_raw_headers(
+            "POST",
+            "/api/pastes",
+            {"Content-Type": "application/json", "Content-Length": "9" * 5000},
+        )
+        self.assert_json_error(response, body, 413)
 
     def test_rejected_uploads_store_nothing(self):
         before = set(self.data_dir.iterdir())
@@ -269,22 +309,38 @@ class ServerTest(unittest.TestCase):
 
     # Headers on every answer
 
-    def test_security_headers_on_pages_assets_and_api_answers(self):
+    def test_security_headers_on_every_kind_of_answer(self):
         paste_id, _ = self.create_paste()
+        json_type = {"Content-Type": "application/json"}
         answers = {
             "page": self.request("GET", "/")[0],
             "asset": self.request("GET", "/p/static/write.js")[0],
             "data": self.request("GET", f"/p/{paste_id}/data")[0],
             "upload": self.post(valid_paste())[0],
             "404": self.request("GET", "/nowhere")[0],
+            "405": self.request("DELETE", f"/p/{paste_id}")[0],
+            "411": self.request_with_raw_headers("POST", "/api/pastes", json_type)[0],
+            "413": self.request_with_raw_headers(
+                "POST", "/api/pastes", {**json_type, "Content-Length": str(pastelo.DRAIN_LIMIT + 1)}
+            )[0],
+            "415": self.post(valid_paste(), "text/plain")[0],
         }
-        for name, response in answers.items():
+        headers = {name: dict(response.getheaders()) for name, response in answers.items()}
+
+        # The base class answers a malformed request line itself. (A line without a version
+        # counts as HTTP/0.9, which gets no headers at all.)
+        received = self.raw_exchange(b"GET / extra HTTP/1.0\r\n\r\n")
+        status_line, *header_lines = received.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+        self.assertIn(" 400 ", status_line)
+        headers["malformed request"] = dict(line.split(": ", 1) for line in header_lines)
+
+        for name, answer in headers.items():
             with self.subTest(name):
-                self.assertEqual(response.getheader("Content-Security-Policy"), CONTENT_SECURITY_POLICY)
-                self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
-                self.assertEqual(response.getheader("Referrer-Policy"), "no-referrer")
-                self.assertEqual(response.getheader("Cache-Control"), "no-store")
-                self.assertNotIn("Python", response.getheader("Server"))
+                self.assertEqual(answer["Content-Security-Policy"], CONTENT_SECURITY_POLICY)
+                self.assertEqual(answer["X-Content-Type-Options"], "nosniff")
+                self.assertEqual(answer["Referrer-Policy"], "no-referrer")
+                self.assertEqual(answer["Cache-Control"], "no-store")
+                self.assertNotIn("Python", answer["Server"])
 
 
 if __name__ == "__main__":
