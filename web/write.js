@@ -5,7 +5,7 @@ const createButton = document.getElementById("create");
 const problem = document.getElementById("problem");
 const problemText = document.getElementById("problem-text");
 const result = document.getElementById("result");
-const linkField = document.getElementById("link");
+const linkBox = document.getElementById("link");
 const copyButton = document.getElementById("copy");
 const newButton = document.getElementById("new");
 
@@ -67,12 +67,11 @@ async function createLink() {
   try {
     const { key, iv, ciphertext } = await encrypt(text);
     const id = await upload(iv, ciphertext);
-    linkField.value = `${location.origin}/p/${id}#${key}`;
+    linkBox.textContent = `${location.origin}/p/${id}#${key}`;
     createButton.textContent = "Link created";
     createButton.disabled = true;
     result.hidden = false;
-    linkField.focus();
-    linkField.select();
+    copyButton.focus();
   } catch (error) {
     createButton.textContent = "Create link";
     textArea.readOnly = false;
@@ -85,10 +84,9 @@ async function createLink() {
 
 async function copyLink() {
   try {
-    await navigator.clipboard.writeText(linkField.value);
+    await navigator.clipboard.writeText(linkBox.textContent);
   } catch {
-    linkField.focus();
-    linkField.select();
+    window.getSelection().selectAllChildren(linkBox);
     return;
   }
   copyButton.textContent = "Copied";
@@ -101,7 +99,7 @@ async function copyLink() {
 function newPaste() {
   clearTimeout(copiedTimer);
   copyButton.textContent = "Copy link";
-  linkField.value = "";
+  linkBox.textContent = "";
   result.hidden = true;
   hideProblem();
   createButton.textContent = "Create link";
@@ -118,7 +116,6 @@ textArea.addEventListener("keydown", (event) => {
     createLink();
   }
 });
-linkField.addEventListener("focus", () => linkField.select());
 copyButton.addEventListener("click", copyLink);
 newButton.addEventListener("click", newPaste);
 
