@@ -1,12 +1,16 @@
-"""pastelo: a small pastebin whose server only ever sees ciphertext.
+"""pastelo: a small pastebin whose server stores only ciphertext.
 
 The writer's browser encrypts each paste with a random key and uploads the
 ciphertext. The key travels in the link's #fragment, which browsers never send
 to the server. This server stores the ciphertext and serves it, together with
 the two pages that do the encrypting and decrypting.
 
-There are no accounts: put "/" and "/api/pastes" behind your sign-in, and let
-anyone through to "/p/", which answers only GET and HEAD.
+A writer can also ask for a short link, a 6-character code that redirects to
+the full link for ten minutes. Short links live only in this process's memory,
+and while one lives the server holds that paste's key.
+
+There are no accounts: put "/" and everything under "/api/" behind your sign-in,
+and let anyone through to "/p/", which answers only GET and HEAD.
 
 Python standard library only. Run `python3 pastelo.py --help` for the options.
 """
@@ -22,6 +26,7 @@ import secrets
 import signal
 import sys
 import tempfile
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -59,6 +64,13 @@ PASTE_ID = r"[A-Za-z0-9_-]{22}"
 BASE64URL = r"[A-Za-z0-9_-]*"
 IV_BYTES = 12
 TAG_BYTES = 16
+KEY_BYTES = 32
+
+# Short links: no 0, 1, i, l or o, which are easy to misread.
+SHORT_LINK_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"
+SHORT_LINK_LENGTH = 6
+SHORT_LINK_SECONDS = 600
+SHORT_CODE = rf"[{SHORT_LINK_ALPHABET}]{{{SHORT_LINK_LENGTH}}}"
 
 # A body over the limit but no larger than this is read and thrown away before the 413.
 DRAIN_LIMIT = 16 * 1024 * 1024
@@ -87,9 +99,6 @@ def decode_base64url(value):
 
 def check_paste(paste):
     """Say what's wrong with an uploaded paste, or return None if nothing is."""
-    if not isinstance(paste, dict) or set(paste) != {"iv", "ciphertext"}:
-        return 'The body must be a JSON object with exactly the keys "iv" and "ciphertext".'
-
     iv = decode_base64url(paste["iv"])
     if iv is None:
         return '"iv" must be a string of base64url without padding.'
@@ -101,6 +110,20 @@ def check_paste(paste):
         return '"ciphertext" must be a string of base64url without padding.'
     if len(ciphertext) < TAG_BYTES:
         return f'"ciphertext" must decode to at least {TAG_BYTES} bytes.'
+
+    return None
+
+
+def check_short_link_request(request):
+    """Say what's wrong with a request for a short link, or return None if nothing is."""
+    if not isinstance(request["id"], str) or not re.fullmatch(PASTE_ID, request["id"]):
+        return '"id" must be a paste ID: 22 characters of base64url.'
+
+    key = decode_base64url(request["key"])
+    if key is None:
+        return '"key" must be a string of base64url without padding.'
+    if len(key) != KEY_BYTES:
+        return f'"key" must decode to {KEY_BYTES} bytes.'
 
     return None
 
@@ -122,6 +145,46 @@ def store_paste(data_dir, iv, ciphertext):
         raise
 
     return paste_id
+
+
+class ShortLinks:
+    """Short codes for full links, kept only in memory and only until they expire."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.links = {}  # code -> (paste_id, key, expires_at)
+        self.lock = threading.Lock()
+
+    def add(self, paste_id, key):
+        """Make a new code for the paste and key; return it and when it expires."""
+        with self.lock:
+            now = time.time()
+            self.remove_expired(now)
+            code = new_short_code()
+            while code in self.links:
+                code = new_short_code()
+            expires_at = now + self.seconds
+            self.links[code] = (paste_id, key, expires_at)
+        return code, expires_at
+
+    def find(self, code):
+        """Return the paste ID and key a live code stands for, or None."""
+        with self.lock:
+            self.remove_expired(time.time())
+            link = self.links.get(code)
+        if link is None:
+            return None
+        paste_id, key, _ = link
+        return paste_id, key
+
+    def remove_expired(self, now):
+        expired = [code for code, (_, _, expires_at) in self.links.items() if expires_at <= now]
+        for code in expired:
+            del self.links[code]
+
+
+def new_short_code():
+    return "".join(secrets.choice(SHORT_LINK_ALPHABET) for _ in range(SHORT_LINK_LENGTH))
 
 
 class PasteloHandler(BaseHTTPRequestHandler):
@@ -149,9 +212,16 @@ class PasteloHandler(BaseHTTPRequestHandler):
             else:
                 self.send_method_not_allowed("POST")
 
+        elif path == "/api/short-links":
+            if self.command == "POST":
+                self.create_short_link()
+            else:
+                self.send_method_not_allowed("POST")
+
         elif path.startswith("/p/"):
             data_match = re.fullmatch(rf"/p/({PASTE_ID})/data", path)
             asset_match = re.fullmatch(r"/p/static/([^/]+\.(?:js|css))", path)
+            short_match = re.fullmatch(rf"/p/({SHORT_CODE})", path)
 
             if not reading:
                 self.send_method_not_allowed("GET, HEAD")
@@ -161,6 +231,8 @@ class PasteloHandler(BaseHTTPRequestHandler):
                 self.send_paste(data_match[1])
             elif asset_match and asset_match[1] in self.server.web_files:
                 self.send_web_file(asset_match[1])
+            elif short_match:
+                self.follow_short_link(short_match[1])
             else:
                 self.send_text(404, "Not found.")
 
@@ -170,14 +242,18 @@ class PasteloHandler(BaseHTTPRequestHandler):
     # The base class calls do_<METHOD>; it answers methods not listed here with 501.
     do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = route
 
-    def create_paste(self):
+    def read_json_object(self, keys):
+        """Read a JSON object with exactly these keys from the request body.
+
+        If the request is refused, answer it and return None.
+        """
         length = self.headers.get("Content-Length")
         if length is None:
             self.send_json(411, {"error": "The request needs a Content-Length."})
-            return
+            return None
         if not re.fullmatch(r"[0-9]+", length):
             self.send_json(400, {"error": "Content-Length must be a whole number."})
-            return
+            return None
         # int() refuses more than 4300 digits, and more than 15 is over any limit anyway.
         size = int(length) if len(length) <= 15 else math.inf
         if size > self.server.max_bytes:
@@ -186,19 +262,32 @@ class PasteloHandler(BaseHTTPRequestHandler):
                 self.discard_body(size)
             limit = self.server.max_bytes
             self.send_json(413, {"error": f"The paste is larger than the limit of {limit} bytes."})
-            return
+            return None
 
         body = self.rfile.read(size)
 
         if self.headers.get_content_type() != JSON_TYPE:
             self.send_json(415, {"error": f"Content-Type must be {JSON_TYPE}."})
-            return
+            return None
 
         # RecursionError: deeply nested JSON.
         try:
-            paste = json.loads(body)
+            value = json.loads(body)
         except (ValueError, RecursionError):
             self.send_json(400, {"error": "The body isn't valid JSON."})
+            return None
+
+        if not isinstance(value, dict) or set(value) != set(keys):
+            names = " and ".join(f'"{key}"' for key in keys)
+            message = f"The body must be a JSON object with exactly the keys {names}."
+            self.send_json(400, {"error": message})
+            return None
+
+        return value
+
+    def create_paste(self):
+        paste = self.read_json_object(["iv", "ciphertext"])
+        if paste is None:
             return
 
         problem = check_paste(paste)
@@ -208,6 +297,35 @@ class PasteloHandler(BaseHTTPRequestHandler):
 
         paste_id = store_paste(self.server.data_dir, paste["iv"], paste["ciphertext"])
         self.send_json(201, {"id": paste_id})
+
+    def create_short_link(self):
+        request = self.read_json_object(["id", "key"])
+        if request is None:
+            return
+
+        problem = check_short_link_request(request)
+        if problem:
+            self.send_json(400, {"error": problem})
+            return
+        if not (self.server.data_dir / f"{request['id']}.json").exists():
+            self.send_json(404, {"error": "There's no paste with that ID."})
+            return
+
+        code, expires_at = self.server.short_links.add(request["id"], request["key"])
+        self.send_json(201, {"code": code, "expires": int(expires_at)})
+
+    def follow_short_link(self, code):
+        link = self.server.short_links.find(code)
+        if link is None:
+            # The view page explains that the short link has expired.
+            self.send_web_file("view.html", status=404)
+            return
+
+        paste_id, key = link
+        self.send_response(302)
+        self.send_header("Location", f"/p/{paste_id}#{key}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def discard_body(self, length):
         while length > 0:
@@ -230,9 +348,9 @@ class PasteloHandler(BaseHTTPRequestHandler):
 
         self.send_json(200, paste)
 
-    def send_web_file(self, name):
+    def send_web_file(self, name, status=200):
         content_type, body = self.server.web_files[name]
-        self.send_body(200, content_type, body)
+        self.send_body(status, content_type, body)
 
     def send_json(self, status, value):
         self.send_body(status, JSON_TYPE, json.dumps(value).encode())
@@ -261,18 +379,19 @@ class PasteloHandler(BaseHTTPRequestHandler):
 
 
 class PasteloServer(ThreadingHTTPServer):
-    def __init__(self, address, data_dir, max_bytes):
+    def __init__(self, address, data_dir, max_bytes, short_link_seconds):
         self.data_dir = data_dir
         self.max_bytes = max_bytes
+        self.short_links = ShortLinks(short_link_seconds)
         self.web_files = load_web_files()
         super().__init__(address, PasteloHandler)
 
 
-def make_server(data_dir, host, port, max_bytes):
+def make_server(data_dir, host, port, max_bytes, short_link_seconds=SHORT_LINK_SECONDS):
     """Create the data directory if needed and return a server bound to host and port."""
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
-    return PasteloServer((host, port), data_dir, max_bytes)
+    return PasteloServer((host, port), data_dir, max_bytes, short_link_seconds)
 
 
 def main():

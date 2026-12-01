@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,7 +35,7 @@ function stopPastelo(server) {
   });
 }
 
-test("a paste goes to pastelo encrypted and comes back decryptable", async () => {
+test("a paste goes to pastelo encrypted and comes back decryptable, directly and through a short link", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "pastelo-flow-"));
   const { server, port } = await startPastelo(dataDir);
   const origin = `http://127.0.0.1:${port}`;
@@ -61,6 +61,25 @@ test("a paste goes to pastelo encrypted and comes back decryptable", async () =>
     const stored = await readFile(join(dataDir, `${id}.json`), "utf8");
     assert.ok(!stored.includes("quick brown fox"), "the stored file holds the plaintext");
     assert.ok(!stored.includes(key), "the stored file holds the key");
+
+    const shortened = await fetch(`${origin}/api/short-links`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, key }),
+    });
+    assert.equal(shortened.status, 201);
+    const { code } = await shortened.json();
+    assert.match(code, /^[23456789abcdefghjkmnpqrstuvwxyz]{6}$/);
+
+    const redirect = await fetch(`${origin}/p/${code}`, { redirect: "manual" });
+    assert.equal(redirect.status, 302);
+    const target = redirect.headers.get("location").match(/^\/p\/([A-Za-z0-9_-]{22})#([A-Za-z0-9_-]{43})$/);
+    assert.ok(target, `unexpected Location: ${redirect.headers.get("location")}`);
+    const [, targetId, targetKey] = target;
+    assert.equal(targetId, id);
+    const targetData = await (await fetch(`${origin}/p/${targetId}/data`)).json();
+    assert.equal(await decrypt(targetKey, targetData.iv, targetData.ciphertext), text);
+    assert.deepEqual(await readdir(dataDir), [`${id}.json`], "the short link was written to disk");
 
     assert.equal(await stopPastelo(server), 0, "pastelo didn't exit cleanly on SIGTERM");
   } finally {

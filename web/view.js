@@ -8,6 +8,10 @@ const textBlock = document.getElementById("text");
 const copyButton = document.getElementById("copy");
 
 const NOT_SECURE = "This page needs https or localhost: browsers allow its decryption only there.";
+const SHORT_LINK_EXPIRED =
+  "This short link has expired. Short links work for 10 minutes: ask for a new one, or for the full link.";
+// The server serves this page at a short link only once the short link has expired.
+const SHORT_LINK_PATH = /^\/p\/[23456789abcdefghjkmnpqrstuvwxyz]{6}$/;
 
 let copiedTimer;
 
@@ -75,7 +79,9 @@ async function copyText() {
 
 copyButton.addEventListener("click", copyText);
 
-if (window.isSecureContext) {
+if (SHORT_LINK_PATH.test(location.pathname)) {
+  showProblem(SHORT_LINK_EXPIRED);
+} else if (window.isSecureContext) {
   showPaste();
 } else {
   showProblem(NOT_SECURE);

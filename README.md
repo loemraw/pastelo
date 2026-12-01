@@ -1,6 +1,6 @@
 # pastelo
 
-A small self-hosted pastebin whose server only ever sees ciphertext. The writer's browser
+A small self-hosted pastebin whose server stores only ciphertext. The writer's browser
 encrypts the text, the server stores and serves what it was given, and the reader's browser
 decrypts it. Text only.
 
@@ -21,24 +21,38 @@ HEAD.
 - The server sends the pages' code, so readers and writers trust whoever runs the server not to
   change that code to leak the key.
 
+## Short links
+
+A full link is too long to type, so after creating a paste the write page can also make a
+short link, `<server>/p/<code>` with a 6-character code, for typing on another device. It
+redirects to the full link for 10 minutes, any number of times. Short links are kept only in
+the server's memory: never on disk, and lost when the server restarts. While a short link
+lives, the server holds that paste's key, so that paste is no longer secret from the server.
+
 ## Routes
 
 | Method    | Path                          | Who     | Answer                                                                                 |
 | --------- | ----------------------------- | ------- | -------------------------------------------------------------------------------------- |
 | GET, HEAD | `/`                           | writers | the write page                                                                         |
 | POST      | `/api/pastes`                 | writers | stores a paste, `201 {"id": "<id>"}`                                                   |
+| POST      | `/api/short-links`            | writers | makes a short link, `201 {"code": "<code>", "expires": <unix seconds>}`                |
 | GET, HEAD | `/p/<id>`                     | public  | the view page, whether or not the paste exists                                         |
 | GET, HEAD | `/p/<id>/data`                | public  | `{"iv": …, "ciphertext": …}`; `404 {"error": "not found"}`; 500 if the file is damaged |
+| GET, HEAD | `/p/<code>`                   | public  | 302 to the full link while the short link lives; else 404 with the view page           |
 | GET, HEAD | `/p/static/<name>.js`, `.css` | public  | the page scripts and stylesheet                                                        |
 
-Put `/` and `/api/pastes` behind your sign-in. Let everything under `/p/` through without
-it; pastelo refuses any other method there (405, or 501 for a method it doesn't know).
+Put `/` and everything under `/api/` behind your sign-in. Let everything under `/p/` through
+without it; pastelo refuses any other method there (405, or 501 for a method it doesn't know).
 
 `POST /api/pastes` takes `Content-Type: application/json` and a body of exactly
 `{"iv": …, "ciphertext": …}`, both base64url without padding: the IV is 12 bytes and the
 ciphertext at least 16 (the AES-GCM tag). A refused upload gets `{"error": "<what's wrong>"}`
 with 411 (no `Content-Length`), 413 (over `--max-bytes`), 415 (another `Content-Type`) or 400
 (anything else).
+
+`POST /api/short-links` takes a body of exactly `{"id": …, "key": …}`: a paste's ID and its
+key, 32 bytes of base64url without padding. It is refused the same ways, and with 404 if
+there's no paste with that ID.
 
 Every answer carries a strict Content-Security-Policy (scripts, styles and requests only
 from the server itself, no framing), `X-Content-Type-Options: nosniff`,

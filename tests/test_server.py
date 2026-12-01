@@ -6,6 +6,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,6 +16,7 @@ import pastelo  # noqa: E402
 
 MAX_BYTES = 1000
 UNKNOWN_ID = "A" * 22
+SHORT_CODE = r"[23456789abcdefghjkmnpqrstuvwxyz]{6}"
 CONTENT_SECURITY_POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
     "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -29,6 +31,17 @@ def valid_paste():
     return {"iv": b64url(os.urandom(12)), "ciphertext": b64url(os.urandom(40))}
 
 
+def start_server(data_dir, add_cleanup, short_link_seconds=pastelo.SHORT_LINK_SECONDS):
+    """Serve from a thread until the cleanups run; return the port."""
+    server = pastelo.make_server(data_dir, "127.0.0.1", 0, MAX_BYTES, short_link_seconds)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    add_cleanup(thread.join)
+    add_cleanup(server.server_close)
+    add_cleanup(server.shutdown)
+    return server.server_address[1]
+
+
 class ServerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -40,16 +53,10 @@ class ServerTest(unittest.TestCase):
         cls.addClassCleanup(data_dir.cleanup)
         cls.data_dir = Path(data_dir.name) / "pastes"
 
-        cls.server = pastelo.make_server(cls.data_dir, "127.0.0.1", 0, MAX_BYTES)
-        cls.port = cls.server.server_address[1]
-        thread = threading.Thread(target=cls.server.serve_forever)
-        thread.start()
-        cls.addClassCleanup(thread.join)
-        cls.addClassCleanup(cls.server.server_close)
-        cls.addClassCleanup(cls.server.shutdown)
+        cls.port = start_server(cls.data_dir, cls.addClassCleanup)
 
-    def request(self, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+    def request(self, method, path, body=None, headers=None, port=None):
+        connection = http.client.HTTPConnection("127.0.0.1", port or self.port, timeout=5)
         try:
             connection.request(method, path, body=body, headers=headers or {})
             response = connection.getresponse()
@@ -79,16 +86,32 @@ class ServerTest(unittest.TestCase):
                 received += chunk
         return received
 
-    def post(self, body, content_type="application/json"):
+    def post(self, body, content_type="application/json", path="/api/pastes", port=None):
         if not isinstance(body, bytes):
             body = json.dumps(body).encode()
-        return self.request("POST", "/api/pastes", body, {"Content-Type": content_type})
+        return self.request("POST", path, body, {"Content-Type": content_type}, port)
 
-    def create_paste(self):
+    def create_paste(self, port=None):
         paste = valid_paste()
-        response, body = self.post(paste)
+        response, body = self.post(paste, port=port)
         self.assertEqual(response.status, 201, body)
         return json.loads(body)["id"], paste
+
+    def post_short_link(self, body, port=None):
+        return self.post(body, path="/api/short-links", port=port)
+
+    def create_short_link(self, port=None):
+        """Create a paste and a short link to it; return the code, the paste's ID and the key."""
+        paste_id, _ = self.create_paste(port)
+        key = b64url(os.urandom(32))
+        response, body = self.post_short_link({"id": paste_id, "key": key}, port)
+        self.assertEqual(response.status, 201, body)
+        return json.loads(body)["code"], paste_id, key
+
+    def assert_view_page(self, response, body, status):
+        self.assertEqual(response.status, status)
+        self.assertEqual(response.getheader("Content-Type"), "text/html; charset=utf-8")
+        self.assertEqual(body, (pastelo.WEB_DIR / "view.html").read_bytes())
 
     def assert_json_error(self, response, body, status):
         self.assertEqual(response.status, status, body)
@@ -178,6 +201,7 @@ class ServerTest(unittest.TestCase):
             "/p/static/missing.js",
             "/p/static/view.html",
             "/p/not-an-id",
+            "/p/static",
             f"/p/{UNKNOWN_ID}/",
             "/pastelo.py",
             "/web/write.html",
@@ -307,6 +331,108 @@ class ServerTest(unittest.TestCase):
         self.post(valid_paste(), "text/plain")
         self.assertEqual(set(self.data_dir.iterdir()), before)
 
+    # Short links
+
+    def test_a_short_link_answers_with_its_code_and_when_it_expires(self):
+        paste_id, _ = self.create_paste()
+        before = time.time()
+        response, body = self.post_short_link({"id": paste_id, "key": b64url(os.urandom(32))})
+        self.assertEqual(response.status, 201, body)
+        self.assertEqual(response.getheader("Content-Type"), "application/json")
+        answer = json.loads(body)
+        self.assertEqual(set(answer), {"code", "expires"})
+        self.assertRegex(answer["code"], rf"^{SHORT_CODE}$")
+        self.assertIsInstance(answer["expires"], int)
+        self.assertAlmostEqual(answer["expires"], before + 600, delta=2)
+
+    def test_a_short_link_redirects_to_the_full_link_every_time(self):
+        code, paste_id, key = self.create_short_link()
+        for method in ["GET", "GET", "HEAD"]:
+            with self.subTest(method=method):
+                response, body = self.request(method, f"/p/{code}")
+                self.assertEqual(response.status, 302)
+                self.assertEqual(response.getheader("Location"), f"/p/{paste_id}#{key}")
+                self.assertEqual(body, b"")
+
+    def test_an_expired_short_link_is_404_with_the_view_page(self):
+        data_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(data_dir.cleanup)
+        port = start_server(Path(data_dir.name), self.addCleanup, short_link_seconds=0)
+
+        code, _, _ = self.create_short_link(port)
+        response, body = self.request("GET", f"/p/{code}", port=port)
+        self.assert_view_page(response, body, 404)
+
+    def test_an_unknown_short_code_is_404_with_the_view_page(self):
+        response, body = self.request("GET", "/p/222222")
+        self.assert_view_page(response, body, 404)
+
+    def test_a_short_link_for_an_unknown_paste_is_404(self):
+        response, body = self.post_short_link({"id": UNKNOWN_ID, "key": b64url(os.urandom(32))})
+        self.assert_json_error(response, body, 404)
+        self.assertEqual(json.loads(body), {"error": "There's no paste with that ID."})
+
+    def test_invalid_short_link_requests_are_400(self):
+        paste_id, _ = self.create_paste()
+        key = b64url(os.urandom(32))
+        cases = {
+            "not JSON": b"{not json",
+            "missing key": {"id": paste_id},
+            "extra key": {"id": paste_id, "key": key, "code": "222222"},
+            "id too short": {"id": paste_id[:21], "key": key},
+            "id with a path in it": {"id": "../" + paste_id[3:], "key": key},
+            "id not a string": {"id": 22, "key": key},
+            "key 31 bytes": {"id": paste_id, "key": b64url(os.urandom(31))},
+            "key 33 bytes": {"id": paste_id, "key": b64url(os.urandom(33))},
+            "padded key": {"id": paste_id, "key": base64.urlsafe_b64encode(os.urandom(32)).decode()},
+            "key in the standard base64 alphabet": {"id": paste_id, "key": "+/" + key[2:]},
+            "key not a string": {"id": paste_id, "key": 32},
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                response, answer = self.post_short_link(body)
+                self.assert_json_error(response, answer, 400)
+
+    def test_upload_checks_apply_to_short_link_requests(self):
+        json_type = {"Content-Type": "application/json"}
+        too_long = {**json_type, "Content-Length": str(pastelo.DRAIN_LIMIT + 1)}
+        cases = {
+            411: self.request_with_raw_headers("POST", "/api/short-links", json_type),
+            413: self.request_with_raw_headers("POST", "/api/short-links", too_long),
+            415: self.post({"id": UNKNOWN_ID, "key": ""}, "text/plain", "/api/short-links"),
+        }
+        for status, (response, body) in cases.items():
+            with self.subTest(status=status):
+                self.assert_json_error(response, body, status)
+
+    def test_other_methods_on_api_short_links_are_405(self):
+        for method in ["GET", "HEAD", "PUT"]:
+            with self.subTest(method=method):
+                response, _ = self.request(method, "/api/short-links")
+                self.assertEqual(response.status, 405)
+                self.assertEqual(response.getheader("Allow"), "POST")
+
+    def test_writing_methods_on_a_short_link_are_405(self):
+        code, _, _ = self.create_short_link()
+        for method in ["POST", "PUT", "DELETE"]:
+            with self.subTest(method=method):
+                response, _ = self.request(method, f"/p/{code}", b"{}", {"Content-Type": "application/json"})
+                self.assertEqual(response.status, 405)
+                self.assertEqual(response.getheader("Allow"), "GET, HEAD")
+
+    def test_short_links_are_never_written_to_the_data_directory(self):
+        paste_id, _ = self.create_paste()
+        before = {path.name: path.read_bytes() for path in self.data_dir.iterdir()}
+
+        key = b64url(os.urandom(32))
+        response, body = self.post_short_link({"id": paste_id, "key": key})
+        self.assertEqual(response.status, 201, body)
+        self.request("GET", f"/p/{json.loads(body)['code']}")
+
+        after = {path.name: path.read_bytes() for path in self.data_dir.iterdir()}
+        self.assertEqual(after, before)
+        self.assertFalse(any(key.encode() in content for content in after.values()))
+
     # Headers on every answer
 
     def test_security_headers_on_every_kind_of_answer(self):
@@ -324,6 +450,8 @@ class ServerTest(unittest.TestCase):
                 "POST", "/api/pastes", {**json_type, "Content-Length": str(pastelo.DRAIN_LIMIT + 1)}
             )[0],
             "415": self.post(valid_paste(), "text/plain")[0],
+            "short link": self.post_short_link({"id": paste_id, "key": b64url(os.urandom(32))})[0],
+            "short link's redirect": self.request("GET", f"/p/{self.create_short_link()[0]}")[0],
         }
         headers = {name: dict(response.getheaders()) for name, response in answers.items()}
 
