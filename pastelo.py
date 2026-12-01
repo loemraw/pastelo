@@ -1,0 +1,295 @@
+"""pastelo: a small pastebin whose server only ever sees ciphertext.
+
+The writer's browser encrypts each paste with a random key and uploads the
+ciphertext. The key travels in the link's #fragment, which browsers never send
+to the server. This server stores the ciphertext and serves it, together with
+the two pages that do the encrypting and decrypting.
+
+There are no accounts: put "/" and "/api/pastes" behind your sign-in, and let
+anyone through to "/p/", which answers only GET and HEAD.
+
+Python standard library only. Run `python3 pastelo.py --help` for the options.
+"""
+
+import argparse
+import base64
+import binascii
+import json
+import os
+import re
+import secrets
+import signal
+import sys
+import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+WEB_DIR = Path(__file__).parent / "web"
+
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+}
+JSON_TYPE = "application/json"
+TEXT_TYPE = "text/plain; charset=utf-8"
+
+CONTENT_SECURITY_POLICY = "; ".join(
+    [
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "connect-src 'self'",
+        "img-src 'self'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+    ]
+)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+
+PASTE_ID = r"[A-Za-z0-9_-]{22}"
+BASE64URL = r"[A-Za-z0-9_-]*"
+IV_BYTES = 12
+TAG_BYTES = 16
+
+
+def load_web_files():
+    """Read the pages, scripts and stylesheets in web/ into memory, by file name."""
+    web_files = {}
+    for path in sorted(WEB_DIR.iterdir()):
+        if path.suffix in CONTENT_TYPES:
+            web_files[path.name] = (CONTENT_TYPES[path.suffix], path.read_bytes())
+    return web_files
+
+
+def decode_base64url(value):
+    """Decode a string of base64url without padding; None if it isn't one."""
+    # Python's decoder skips characters outside the alphabet instead of failing.
+    if not isinstance(value, str) or not re.fullmatch(BASE64URL, value):
+        return None
+    try:
+        return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    except binascii.Error:
+        return None
+
+
+def check_paste(paste):
+    """Say what's wrong with an uploaded paste, or return None if nothing is."""
+    if not isinstance(paste, dict) or set(paste) != {"iv", "ciphertext"}:
+        return 'The body must be a JSON object with exactly the keys "iv" and "ciphertext".'
+
+    iv = decode_base64url(paste["iv"])
+    if iv is None:
+        return '"iv" must be a string of base64url without padding.'
+    if len(iv) != IV_BYTES:
+        return f'"iv" must decode to {IV_BYTES} bytes.'
+
+    ciphertext = decode_base64url(paste["ciphertext"])
+    if ciphertext is None:
+        return '"ciphertext" must be a string of base64url without padding.'
+    if len(ciphertext) < TAG_BYTES:
+        return f'"ciphertext" must decode to at least {TAG_BYTES} bytes.'
+
+    return None
+
+
+def store_paste(data_dir, iv, ciphertext):
+    """Write a new paste to the data directory and return its ID."""
+    paste_id = secrets.token_urlsafe(16)
+    record = {"iv": iv, "ciphertext": ciphertext, "created": int(time.time())}
+
+    fd, temp_path = tempfile.mkstemp(dir=data_dir, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as file:
+            json.dump(record, file)
+        os.replace(temp_path, data_dir / f"{paste_id}.json")
+    except BaseException:
+        os.unlink(temp_path)
+        raise
+
+    return paste_id
+
+
+class PasteloHandler(BaseHTTPRequestHandler):
+    server_version = "pastelo"
+    sys_version = ""
+    # For the errors the base class sends itself, such as a malformed request.
+    error_content_type = TEXT_TYPE
+    error_message_format = "%(code)d %(message)s\n"
+
+    def route(self):
+        path = self.path.partition("?")[0]
+        reading = self.command in ("GET", "HEAD")
+
+        if path == "/":
+            if reading:
+                self.send_web_file("write.html")
+            else:
+                self.send_method_not_allowed("GET, HEAD")
+
+        elif path == "/api/pastes":
+            if self.command == "POST":
+                self.create_paste()
+            else:
+                self.send_method_not_allowed("POST")
+
+        elif path.startswith("/p/"):
+            data_match = re.fullmatch(rf"/p/({PASTE_ID})/data", path)
+            asset_match = re.fullmatch(r"/p/static/([^/]+\.(?:js|css))", path)
+
+            if not reading:
+                self.send_method_not_allowed("GET, HEAD")
+            elif re.fullmatch(rf"/p/{PASTE_ID}", path):
+                self.send_web_file("view.html")
+            elif data_match:
+                self.send_paste(data_match[1])
+            elif asset_match and asset_match[1] in self.server.web_files:
+                self.send_web_file(asset_match[1])
+            else:
+                self.send_text(404, "Not found.")
+
+        else:
+            self.send_text(404, "Not found.")
+
+    # The base class calls do_<METHOD>; it answers methods not listed here with 501.
+    do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = route
+
+    def create_paste(self):
+        length = self.headers.get("Content-Length")
+        if length is None:
+            self.send_json(411, {"error": "The request needs a Content-Length."})
+            return
+        if not re.fullmatch(r"[0-9]+", length):
+            self.send_json(400, {"error": "Content-Length must be a whole number."})
+            return
+        if int(length) > self.server.max_bytes:
+            limit = self.server.max_bytes
+            self.send_json(413, {"error": f"The paste is larger than the limit of {limit} bytes."})
+            return
+
+        body = self.rfile.read(int(length))
+
+        if self.headers.get_content_type() != JSON_TYPE:
+            self.send_json(415, {"error": f"Content-Type must be {JSON_TYPE}."})
+            return
+
+        # RecursionError: deeply nested JSON.
+        try:
+            paste = json.loads(body)
+        except (ValueError, RecursionError):
+            self.send_json(400, {"error": "The body isn't valid JSON."})
+            return
+
+        problem = check_paste(paste)
+        if problem:
+            self.send_json(400, {"error": problem})
+            return
+
+        paste_id = store_paste(self.server.data_dir, paste["iv"], paste["ciphertext"])
+        self.send_json(201, {"id": paste_id})
+
+    def send_paste(self, paste_id):
+        path = self.server.data_dir / f"{paste_id}.json"
+        try:
+            record = json.loads(path.read_bytes())
+        except FileNotFoundError:
+            self.send_json(404, {"error": "not found"})
+            return
+
+        self.send_json(200, {"iv": record["iv"], "ciphertext": record["ciphertext"]})
+
+    def send_web_file(self, name):
+        content_type, body = self.server.web_files[name]
+        self.send_body(200, content_type, body)
+
+    def send_json(self, status, value):
+        self.send_body(status, JSON_TYPE, json.dumps(value).encode())
+
+    def send_text(self, status, text):
+        self.send_body(status, TEXT_TYPE, f"{text}\n".encode())
+
+    def send_method_not_allowed(self, allowed):
+        self.send_body(405, TEXT_TYPE, b"Method not allowed.\n", {"Allow": allowed})
+
+    def send_body(self, status, content_type, body, headers=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    # Overridden so that every response carries these, the base class's own errors included.
+    def end_headers(self):
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
+        super().end_headers()
+
+
+class PasteloServer(ThreadingHTTPServer):
+    def __init__(self, address, data_dir, max_bytes):
+        self.data_dir = data_dir
+        self.max_bytes = max_bytes
+        self.web_files = load_web_files()
+        super().__init__(address, PasteloHandler)
+
+
+def make_server(data_dir, host, port, max_bytes):
+    """Create the data directory if needed and return a server bound to host and port."""
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return PasteloServer((host, port), data_dir, max_bytes)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="A small pastebin that stores only ciphertext.")
+    parser.add_argument(
+        "--data",
+        required=True,
+        help="directory for the pastes, created if missing",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="address to listen on (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8080,
+        help="port to listen on, 0 for any free one (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--max-bytes",
+        type=int,
+        default=1048576,
+        help="largest upload accepted, in bytes (default: %(default)s)",
+    )
+    args = parser.parse_args()
+
+    server = make_server(args.data, args.host, args.port, args.max_bytes)
+
+    # As PID 1 in a container, the process would otherwise ignore SIGTERM.
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+
+    host, port = server.server_address[:2]
+    print(f"pastelo listening on http://{host}:{port}", file=sys.stderr, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

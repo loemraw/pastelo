@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pastelo</title>
+  <link rel="stylesheet" href="/p/static/style.css">
+  <script type="module" src="/p/static/write.js"></script>
+</head>
+<body>
+  <main>
+    <h1>pastelo</h1>
+    <textarea id="text" autofocus placeholder="Paste text here" spellcheck="false" aria-label="Text to share"></textarea>
+    <div class="actions">
+      <button id="create" type="button">Create link</button>
+    </div>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div id="result" hidden>
+      <input id="link" type="text" readonly aria-label="Link to the paste">
+      <div class="actions">
+        <button id="copy" type="button">Copy</button>
+        <button id="new" type="button">New paste</button>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
