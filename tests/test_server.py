@@ -366,6 +366,31 @@ class ServerTest(unittest.TestCase):
         response, body = self.request("GET", f"/p/{code}", port=port)
         self.assert_view_page(response, body, 404)
 
+    def test_an_expired_short_link_leaves_memory_without_being_asked_for(self):
+        links = pastelo.ShortLinks(0.1)
+        code, _ = links.add("A" * 22, "B" * 43)
+        time.sleep(0.4)
+        self.assertNotIn(code, links.links)
+
+    def test_short_link_expiry_ignores_the_wall_clock(self):
+        links = pastelo.ShortLinks(0.2)
+        code, _ = links.add("A" * 22, "B" * 43)
+        # The wall clock steps back an hour, as after a resume or an NTP correction.
+        with mock.patch.object(pastelo.time, "time", return_value=time.time() - 3600):
+            time.sleep(0.3)
+            self.assertIsNone(links.find(code))
+
+    def test_log_lines_mask_short_codes_and_keep_paste_ids(self):
+        paste_id = "ISILR104RnLHhn_xeHfMeA"
+        for line, expected in [
+            ('"GET /p/ztxj6d HTTP/1.1" 302 -', '"GET /p/<short code> HTTP/1.1" 302 -'),
+            ('"HEAD /p/ztxj6d?x=1 HTTP/1.1" 302 -', '"HEAD /p/<short code>?x=1 HTTP/1.1" 302 -'),
+            (f'"GET /p/{paste_id} HTTP/1.1" 200 -', f'"GET /p/{paste_id} HTTP/1.1" 200 -'),
+            (f'"GET /p/{paste_id}/data HTTP/1.1" 200 -', f'"GET /p/{paste_id}/data HTTP/1.1" 200 -'),
+        ]:
+            with self.subTest(line=line):
+                self.assertEqual(pastelo.mask_short_codes(line), expected)
+
     def test_an_unknown_short_code_is_404_with_the_view_page(self):
         response, body = self.request("GET", "/p/222222")
         self.assert_view_page(response, body, 404)

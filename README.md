@@ -77,7 +77,8 @@ The upload is base64url inside JSON, so `--max-bytes` allows text of about three
 that size.
 
 pastelo prints `pastelo listening on http://HOST:PORT` to stderr once it's ready, logs each
-request to stderr, and exits cleanly on SIGTERM. Access logs hold paste IDs but never keys.
+request to stderr, and exits cleanly on SIGTERM. Access logs hold paste IDs, never keys, and
+show short codes masked, since until it expires a code is as good as its key.
 
 Browsers allow the encryption only on https or on localhost, so serve pastelo through a
 reverse proxy with TLS.

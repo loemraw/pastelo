@@ -150,43 +150,50 @@ def store_paste(data_dir, iv, ciphertext):
 
 
 class ShortLinks:
-    """Short codes for full links, kept only in memory and only until they expire."""
+    """Short codes for full links, kept only in memory, each deleted when it expires."""
 
     def __init__(self, seconds):
         self.seconds = seconds
-        self.links = {}  # code -> (paste_id, key, expires_at)
+        self.links = {}  # code -> (paste_id, key, expires_at on the monotonic clock)
         self.lock = threading.Lock()
 
     def add(self, paste_id, key):
-        """Make a new code for the paste and key; return it and when it expires."""
+        """Make a new code for the paste and key; return it and when it expires, in Unix time."""
         with self.lock:
-            now = time.time()
-            self.remove_expired(now)
             code = new_short_code()
             while code in self.links:
                 code = new_short_code()
-            expires_at = now + self.seconds
-            self.links[code] = (paste_id, key, expires_at)
-        return code, expires_at
+            self.links[code] = (paste_id, key, time.monotonic() + self.seconds)
+        # The key leaves memory when the code expires, whether or not anyone asks for it again.
+        timer = threading.Timer(self.seconds, self.remove, args=[code])
+        timer.daemon = True
+        timer.start()
+        return code, time.time() + self.seconds
 
     def find(self, code):
         """Return the paste ID and key a live code stands for, or None."""
         with self.lock:
-            self.remove_expired(time.time())
             link = self.links.get(code)
         if link is None:
             return None
-        paste_id, key, _ = link
+        paste_id, key, expires_at = link
+        # Its timer may not have run yet.
+        if time.monotonic() >= expires_at:
+            return None
         return paste_id, key
 
-    def remove_expired(self, now):
-        expired = [code for code, (_, _, expires_at) in self.links.items() if expires_at <= now]
-        for code in expired:
-            del self.links[code]
+    def remove(self, code):
+        with self.lock:
+            self.links.pop(code, None)
 
 
 def new_short_code():
     return "".join(secrets.choice(SHORT_LINK_ALPHABET) for _ in range(SHORT_LINK_LENGTH))
+
+
+def mask_short_codes(line):
+    """Hide the short codes in a log line: until it expires, a code is as good as its key."""
+    return re.sub(rf"/p/{SHORT_CODE}(?![A-Za-z0-9_-])", "/p/<short code>", line)
 
 
 class PasteloHandler(BaseHTTPRequestHandler):
@@ -195,6 +202,11 @@ class PasteloHandler(BaseHTTPRequestHandler):
     # For the errors the base class sends itself, such as a malformed request.
     error_content_type = TEXT_TYPE
     error_message_format = "%(code)d %(message)s\n"
+
+    # The base class's log line, with short codes masked.
+    def log_message(self, format, *args):
+        message = mask_short_codes(format % args)
+        sys.stderr.write(f"{self.address_string()} - - [{self.log_date_time_string()}] {message}\n")
     # Seconds a client may stall before its connection is dropped.
     timeout = 60
 
