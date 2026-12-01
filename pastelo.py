@@ -37,6 +37,8 @@ CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
 }
 JSON_TYPE = "application/json"
 TEXT_TYPE = "text/plain; charset=utf-8"
@@ -220,7 +222,7 @@ class PasteloHandler(BaseHTTPRequestHandler):
 
         elif path.startswith("/p/"):
             data_match = re.fullmatch(rf"/p/({PASTE_ID})/data", path)
-            asset_match = re.fullmatch(r"/p/static/([^/]+\.(?:js|css))", path)
+            asset_match = re.fullmatch(r"/p/static/([^/]+\.(?:js|css|svg|png))", path)
             short_match = re.fullmatch(rf"/p/({SHORT_CODE})", path)
 
             if not reading:

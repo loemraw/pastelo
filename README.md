@@ -39,7 +39,7 @@ lives, the server holds that paste's key, so that paste is no longer secret from
 | GET, HEAD | `/p/<id>`                     | public  | the view page, whether or not the paste exists                                         |
 | GET, HEAD | `/p/<id>/data`                | public  | `{"iv": …, "ciphertext": …}`; `404 {"error": "not found"}`; 500 if the file is damaged |
 | GET, HEAD | `/p/<code>`                   | public  | 302 to the full link while the short link lives; else 404 with the view page           |
-| GET, HEAD | `/p/static/<name>.js`, `.css` | public  | the page scripts and stylesheet                                                        |
+| GET, HEAD | `/p/static/<file>`            | public  | the pages' scripts, stylesheet and icons: `.js`, `.css`, `.svg`, `.png`                |
 
 Put `/` and everything under `/api/` behind your sign-in. Let everything under `/p/` through
 without it; pastelo refuses any other method there (405, or 501 for a method it doesn't know).

@@ -187,6 +187,9 @@ class ServerTest(unittest.TestCase):
         for name, content_type in [
             ("crypto.js", "text/javascript; charset=utf-8"),
             ("style.css", "text/css; charset=utf-8"),
+            ("icon.svg", "image/svg+xml"),
+            ("icon-32.png", "image/png"),
+            ("apple-touch-icon.png", "image/png"),
         ]:
             with self.subTest(name=name):
                 response, body = self.request("GET", f"/p/static/{name}")

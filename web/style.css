@@ -370,3 +370,47 @@ pre.paste {
 .paste.short {
   font-size: var(--text-h2);
 }
+
+/* The name of the site, with the icon beside it. */
+.site-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* pastelo's colours, from its icon: the crust, and the brown of its edge and fork marks.
+   The crust is too light for words and fills on a light page, so those take the brown in
+   light and the crust in dark. */
+:root {
+  --crust: #e9a53e;
+  --accent: light-dark(#9a5714, #e9a53e);
+  --on-accent: light-dark(#ffffff, #131516);
+  --highlight: light-dark(#f8d58c, #6b4410);
+}
+
+/* The rule under the name is the crust's colour. */
+.site {
+  border-bottom-color: var(--crust);
+}
+
+/* The one filled button is drawn in the accent. Switched off and working still look as
+   every other button does. */
+button.outward:not(:disabled, [aria-disabled="true"]) {
+  border-color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+button.outward:not(:disabled, [aria-disabled="true"]):is(:hover, [data-show~="hover"]) {
+  background: color-mix(in srgb, var(--accent) 80%, var(--page));
+}
+
+button.outward:not(:disabled, [aria-disabled="true"]):is(:active, [data-show~="pressed"]) {
+  color: var(--accent);
+  background: var(--page);
+}
+
+/* Selected text is marked in the colour of a blister. */
+::selection {
+  background: var(--highlight);
+}
