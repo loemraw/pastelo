@@ -17,8 +17,18 @@ const shortUntil = document.getElementById("short-until");
 const copyShortButton = document.getElementById("copy-short");
 
 const NOT_SECURE = "This page needs https or localhost: browsers allow its encryption only there.";
-const NETWORK_ERROR =
-  "Couldn't save the paste. Reload the page, signing in again if asked, and try again.";
+// What to say when a request fails without a message from the server: no answer at all (a
+// network error, or a redirect from an expired sign-in), or an answer that isn't the one wanted.
+const PASTE_FAILED = {
+  network: "Couldn't save the paste. Reload the page, signing in again if asked, and try again.",
+  status: "Couldn't save the paste",
+};
+// Reloading would lose the full link just made, so this one says to sign in elsewhere.
+const SHORT_LINK_FAILED = {
+  network:
+    "Couldn't create the short link. If you were signed out, sign in again in another tab, then try again. The full link above still works.",
+  status: "Couldn't create the short link",
+};
 
 let working = false;
 let shortWorking = false;
@@ -38,8 +48,8 @@ function hide(notice, noticeText) {
 }
 
 // Resolves to the answer's JSON when it is a 201 holding `wanted`; otherwise throws an
-// Error whose message is for the reader.
-async function post(path, body, wanted) {
+// Error whose message is for the reader, from the server or from `failed`.
+async function post(path, body, wanted, failed) {
   let response;
   try {
     response = await fetch(path, {
@@ -50,7 +60,7 @@ async function post(path, body, wanted) {
       redirect: "error",
     });
   } catch {
-    throw new Error(NETWORK_ERROR);
+    throw new Error(failed.network);
   }
 
   const answer = await response.json().catch(() => null);
@@ -60,7 +70,7 @@ async function post(path, body, wanted) {
   if (typeof answer?.error === "string") {
     throw new Error(answer.error);
   }
-  throw new Error(`Couldn't save the paste (HTTP ${response.status}).`);
+  throw new Error(`${failed.status} (HTTP ${response.status}).`);
 }
 
 // A working button keeps the keyboard, so it is marked aria-disabled, not disabled.
@@ -98,7 +108,7 @@ async function createLink() {
 
   try {
     const { key, iv, ciphertext } = await encrypt(text);
-    const { id } = await post("/api/pastes", { iv, ciphertext }, "id");
+    const { id } = await post("/api/pastes", { iv, ciphertext }, "id", PASTE_FAILED);
     created = { id, key };
     linkBox.textContent = `${location.origin}/p/${id}#${key}`;
     createButton.textContent = "Link created";
@@ -125,7 +135,7 @@ async function createShortLink() {
 
   const forPaste = created;
   try {
-    const { code, expires } = await post("/api/short-links", forPaste, "code");
+    const { code, expires } = await post("/api/short-links", forPaste, "code", SHORT_LINK_FAILED);
     // "New paste" was pressed while this was working.
     if (created !== forPaste) {
       return;

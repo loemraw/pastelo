@@ -29,7 +29,7 @@
         <label id="short-name">Short link</label>
         <p class="hint" id="short-hint">For typing on another device. It works for 10 minutes, and until then the server keeps this paste's key, so the paste is no longer secret from the server.</p>
         <div id="short-problem" class="notice problem" role="alert" hidden><p id="short-problem-text"></p></div>
-        <div class="actions"><button id="create-short" type="button">Create short link</button></div>
+        <div class="actions"><button id="create-short" type="button" aria-describedby="short-hint">Create short link</button></div>
         <div id="short-result" hidden>
           <pre id="short" class="paste short" aria-describedby="short-until"></pre>
           <p class="hint" id="short-until"></p>
@@ -38,6 +38,6 @@
       </div>
     </div>
   </main>
-  <footer class="site-foot"><p>The text is encrypted in your browser. The server never sees it or its key.</p></footer>
+  <footer class="site-foot"><p>The text is encrypted in your browser. The server never sees it, and sees its key only if you make a short link.</p></footer>
 </body>
 </html>
