@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>pastelo</title>
+  <link rel="stylesheet" href="/p/static/style.css">
+  <link rel="icon" href="/p/static/icon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/p/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/p/static/apple-touch-icon.png">
+  <script type="module" src="/p/static/view.js"></script>
+</head>
+<body>
+  <header class="site"><span class="site-name"><img src="/p/static/icon.svg" alt="" width="24" height="24">pastelo</span></header>
+  <main>
+    <h1>Paste</h1>
+    <p id="status" class="note" role="status">Loading the paste…</p>
+    <div id="problem" class="notice problem" role="alert" hidden><p id="problem-text"></p></div>
+    <div id="paste" hidden>
+      <div class="actions"><button id="copy" type="button">Copy text</button></div>
+      <pre id="text" class="paste"></pre>
+    </div>
+  </main>
+  <footer class="site-foot"><p>The text was decrypted in your browser.</p></footer>
+</body>
+</html>

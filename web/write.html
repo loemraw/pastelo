@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>pastelo</title>
+  <link rel="stylesheet" href="/p/static/style.css">
+  <link rel="icon" href="/p/static/icon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/p/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/p/static/apple-touch-icon.png">
+  <script type="module" src="/p/static/write.js"></script>
+</head>
+<body>
+  <header class="site"><a class="site-name" href="/"><img src="/p/static/icon.svg" alt="" width="24" height="24">pastelo</a></header>
+  <main>
+    <h1>New paste</h1>
+    <div class="question">
+      <!-- Not tied to its box with for=, so only the box itself takes a click. -->
+      <label id="text-name">Text to share</label>
+      <textarea id="text" class="paste" aria-labelledby="text-name" autofocus spellcheck="false"></textarea>
+    </div>
+    <div id="problem" class="notice problem" role="alert" hidden><p id="problem-text"></p></div>
+    <div class="actions"><button id="create" class="outward" type="button">Create link</button></div>
+    <div id="result" hidden>
+      <div class="question">
+        <label id="link-name">Link</label>
+        <p class="hint" id="link-hint">Anyone with this link can read the paste. The key is the part after the #, so share the whole link.</p>
+        <pre id="link" class="paste" aria-describedby="link-hint"></pre>
+      </div>
+      <div class="actions"><button id="copy" type="button">Copy link</button> <button id="new" type="button">New paste</button></div>
+      <div class="question">
+        <label id="short-name">Short link</label>
+        <p class="hint" id="short-hint">For typing on another device. It works for 10 minutes, and until then the server keeps this paste's key, so the paste is no longer secret from the server.</p>
+        <div id="short-problem" class="notice problem" role="alert" hidden><p id="short-problem-text"></p></div>
+        <div class="actions"><button id="create-short" type="button" aria-describedby="short-hint">Create short link</button></div>
+        <div id="short-result" hidden>
+          <pre id="short" class="paste" aria-describedby="short-until"></pre>
+          <p class="hint" id="short-until"></p>
+          <div class="actions"><button id="copy-short" type="button">Copy short link</button></div>
+        </div>
+      </div>
+    </div>
+  </main>
+  <footer class="site-foot"><p>The text is encrypted in your browser. The server never sees it, and sees its key only if you make a short link.</p></footer>
+</body>
+</html>
